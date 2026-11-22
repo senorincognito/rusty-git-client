@@ -1,6 +1,6 @@
 # Interactive rebase
 
-- Right-click a commit of the current branch and choose **Interactive rebase…**. A rebase screen replaces the sidebar
+- Right-click a commit of the current branch, point at **Interactive Rebase** and choose **Interactively Rebase '<branch>' to Here…**. A rebase screen replaces the sidebar
   and the graph (the right panel stays): it lists every commit after the one you clicked, newest first, like
   `git rebase -i <commit>`. The commit you clicked is the base and stays as it is.
 - Each commit has an action:
@@ -32,6 +32,18 @@
   rebase is cancelled with nothing changed if a commit depends on one that now comes after it (for example a change to
   a file moved below the commit that adds the file). Squash and drop are decided on the new order, and an action that no
   longer fits after a move (a squash that became the oldest commit, ...) is reported and blocks **Start rebase**.
+- The same group has **Quick Actions**, each on the clicked commit and applied at once (greyed out, with the reason, for commits off the current branch,
+  merge commits, the first commit and while a rebase is stopped):
+  - **Reword…** opens the message editor in the right panel.
+  - **Squash into Parent…** / **Fixup into Parent…** meld the commit into the one before it (a squash appends its message to the parent's, a fixup throws it
+    away). They ask first, saying how many later commits get new ids and warning when the parent is already pushed. Same engine and rules as the rebase
+    screen: no conflicts, files untouched; Undo takes it back. The parent can't be a merge commit or the repository's first commit.
+  - **Edit…** stops the branch at the commit: you get that commit checked out (the later ones wait) and a **Rebase in progress** banner at the top of the Changes
+    panel with **Continue** and **Abort rebase**. Change files, stage them and amend (the Amend switch) or add commits, then **Continue** replays the rest. If that hits
+    conflicts the banner says so: resolve and stage the files in the terminal or an editor, then Continue again. It needs a clean working directory, a checked-out
+    branch and no merge commit after the commit. Abort puts the branch back. A stopped rebase is not in the Undo history, and no other history rewrite
+    starts while it lasts.
+  - **Drop…** is the drop of the graph menu.
 - **Start rebase** applies everything at once; **Cancel rebase** (top or bottom, or Esc) leaves without changes.
 - Reworded and squashed commits get you as committer; every commit after the oldest change is rebuilt
   with the same content, author and date (new ids). Files, the staging area and other branches are not touched. The

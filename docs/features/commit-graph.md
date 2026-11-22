@@ -37,12 +37,21 @@
   end there, to the remote branch (a local branch that tracks it is created, like checking it out from the sidebar). With several remote branches and no local one,
   double-click does nothing and the menu lets you choose. The checked-out branch is not offered. A checkout never overwrites uncommitted changes; if they are in the way
   you get an error and nothing changes. **Undo** switches back. While a branch switch runs (from the graph or the sidebar) the whole left panel is locked and shows a loading state, and a failure is shown in a dialog.
-- Right-click a commit: **Checkout this commit** (detaches HEAD there; safe, uncommitted changes in the way stop it), **Cherry pick this commit** and
-  **Revert commit** (each asks first, then adds a new commit on the checked-out branch; merge commits use their first parent; a conflict cancels it and
-  names the files; both need a checked-out branch; Undo takes them back) and **Copy commit SHA** (full id to the clipboard).
+- The commit menu, top to bottom (below the branch items): **New Branch…** (a name dialog; the branch starts at this commit and is checked out, safely: uncommitted
+  changes the checkout would overwrite stop it and leave no branch behind; Undo switches back), **New Tag…**, **Interactive Rebase** (a group, see
+  [Interactive rebase](interactive-rebase.md)), **Reset '<branch>' to Here…** (soft / mixed / hard), **Fast-forward**, then **Checkout this commit** (detaches HEAD there; safe,
+  uncommitted changes in the way stop it), **Cherry pick this commit** and **Revert commit** (each asks first, then adds a new commit on the checked-out branch;
+  merge commits use their first parent; a conflict cancels it and names the files; both need a checked-out branch; Undo takes them back), **Save as Patch…**
+  (the native save dialog picks the file, suggested name `<short id>.patch`; it is a `git format-patch` file that `git am` and `git apply` read; merge commits
+  have no patch of their own), **Compare to Local Changes**, **Copy Commit SHA** and **Copy Commit Info** (id, author, date and subject).
+- **Compare to Local Changes** fills the right panel with the files that differ between the commit and your working directory (committed, staged, unstaged and
+  untracked changes alike). The commit is the old side, so a file that was added after it shows as new. A click opens the file's diff in the centre (read only,
+  no stage or discard buttons); both refresh when the window regains focus. The × (or selecting another commit) returns to the usual panels. Stashes can't be compared.
+- Shortcuts on the selected commit (the checked-out commit for a new branch when none is selected), shown in the menu: `Ctrl`/`Cmd` + `Shift` + `B` new branch, `Shift` + `G`
+  new tag, `C` copy the SHA (not while text is selected), `Shift` + `C` copy the commit info. They are ignored in text fields, the terminal, menus and dialogs.
 - Right-click a commit that is the tip of another branch (local or remote): **Merge <branch> into the current branch** and **Rebase the current
   branch onto <branch>** (same confirmations and conflict handling as in the sidebar; a submenu when several branches sit on the commit).
-- **Tags**: tags are shown as yellow labels on their commit (the left panel's Tags tab lists them all) and are found by the search. Right-click a commit > **Add tag…** asks for a name
+- **Tags**: tags are shown as yellow labels on their commit (the left panel's Tags tab lists them all) and are found by the search. Right-click a commit > **New Tag…** asks for a name
   and an optional message: without a message the tag is lightweight, with one it is annotated and records you as the tagger. An existing name is refused, not moved.
   A commit that carries tags has **Delete tag `<name>`** (a **Delete tag** submenu when several), which asks first. Tags are local: nothing is pushed and a deleted
   tag stays on any server it was pushed to. Add/delete tag are not in the Undo history.
@@ -52,9 +61,9 @@
 - Right-click a commit that carries a branch label (local or remote, the checked-out branch too): **Copy branch name** comes next (a submenu when several
   branches sit on the commit).
 - Right-click a branch in the sidebar (local or remote): **Copy branch name** puts the name (`feature/x`, `origin/feature/x`) on the clipboard.
-- Right-click a commit: **Rename commit** opens an editor in the right panel with the full
+- Right-click a commit: **Interactive Rebase > Reword…** opens an editor in the right panel with the full
   message and **Update** / **Cancel** buttons (Esc cancels, Ctrl+Enter updates). Only
-  commits on the current branch can be renamed.
+  commits on the current branch can be reworded.
 - Update rewrites the commit's message and rebuilds every later commit on the branch on top
   of it (same files, authors and dates, new ids), then moves the branch. Files and the index
   are untouched, so there can be no conflicts. Other branches keep their old history. The

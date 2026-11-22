@@ -39,7 +39,7 @@ export interface RebasePlan {
 /** The commits an interactive rebase onto `id` covers (every later commit on the current branch). */
 export const getRebasePlan = (path: string, id: string) => invoke<RebasePlan>("get_rebase_plan", { path, id });
 
-export type RebaseAction = "pick" | "reword" | "squash" | "drop";
+export type RebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
 
 export interface RebaseStep {
   id: string;
@@ -61,6 +61,42 @@ export interface RebaseStep {
  */
 export const applyRebase = (path: string, baseId: string, headId: string, steps: RebaseStep[], order: string[]) =>
   invoke<void>("apply_rebase_cmd", { path, baseId, headId, steps, order });
+
+export interface SquashInfo {
+  parentShortId: string;
+  parentSummary: string;
+  /** The parent is already on the upstream: squashing rewrites published history. */
+  pushed: boolean;
+  /** Commits after the squashed one that are rebuilt (new ids). */
+  laterCommits: number;
+}
+
+/** What melding a commit into its parent would rewrite; rejects if it can't be squashed. */
+export const getSquashInfo = (path: string, id: string) => invoke<SquashInfo>("get_squash_info", { path, id });
+
+/** Melds a commit into its parent; a fixup throws the commit's own message away, a squash appends it. */
+export const squashIntoParent = (path: string, id: string, fixup: boolean) =>
+  invoke<void>("squash_into_parent_cmd", { path, id, fixup });
+
+/**
+ * Rebases so that git stops at the commit (it is checked out, the later commits wait). The rebase stays in progress
+ * until it is continued or aborted; needs a clean working directory.
+ */
+export const editCommit = (path: string, id: string) => invoke<void>("edit_commit_cmd", { path, id });
+
+/** A rebase that is stopped (to edit a commit, or on conflicts). */
+export interface RebaseState {
+  /** Files that still have conflicts. */
+  conflicts: number;
+  /** The step the rebase is at and the number of steps (0 when unknown). */
+  step: number;
+  total: number;
+}
+
+export const getRebaseState = (path: string) => invoke<RebaseState | null>("get_rebase_state", { path });
+/** Carries on with the rest of the stopped rebase. Rejects while conflicts are left or git refuses. */
+export const rebaseContinue = (path: string) => invoke<void>("rebase_continue_cmd", { path });
+export const rebaseAbort = (path: string) => invoke<void>("rebase_abort_cmd", { path });
 
 export interface DropInfo {
   shortId: string;

@@ -103,16 +103,28 @@ pub(crate) fn rename_branch(repo: &Repository, name: &str, new_name: &str) -> Re
 }
 
 /// Creates `name` at the current commit and checks it out, like `git checkout -b`.
-/// The working tree and index are untouched, so uncommitted changes carry over.
-fn create_and_checkout(repo: &Repository, name: &str) -> Result<(), String> {
+/// The working tree and index are untouched, so uncommitted changes carry over. With `at` (a hex id) the branch starts
+/// at that commit instead; when that is another commit the files are checked out safely first (uncommitted changes in
+/// the way abort it and leave no branch behind).
+fn create_and_checkout_at(repo: &Repository, name: &str, at: Option<&str>) -> Result<(), String> {
     let name = validate_branch_name(name)?;
     let head = repo
         .head()
         .and_then(|h| h.peel_to_commit())
         .map_err(|_| "Make a first commit before creating branches".to_string())?;
+    let target = match at {
+        Some(id) => {
+            let oid = git2::Oid::from_str(id).map_err(|_| format!("\"{id}\" is not a commit id"))?;
+            if crate::sidebar::stash::stash_index_of(repo, oid).is_some() {
+                return Err("A stash can't be branched from".into());
+            }
+            repo.find_commit(oid).map_err(|_| format!("Commit {id} was not found"))?
+        }
+        None => head.clone(),
+    };
 
-    match repo.branch(name, &head, false) {
-        Ok(_) => {}
+    let created = match repo.branch(name, &target, false) {
+        Ok(b) => b,
         Err(e) if e.code() == git2::ErrorCode::Exists => {
             return Err(format!("A branch named \"{name}\" already exists"));
         }
@@ -121,6 +133,19 @@ fn create_and_checkout(repo: &Repository, name: &str) -> Result<(), String> {
             return Err(format!("\"{name}\" conflicts with an existing branch name"));
         }
         Err(e) => return Err(err(e)),
+    };
+    if target.id() != head.id() {
+        let mut opts = CheckoutBuilder::new();
+        opts.safe();
+        if let Err(e) = repo.checkout_tree(target.as_object(), Some(&mut opts)) {
+            let mut created = created;
+            let _ = created.delete();
+            return Err(if e.code() == git2::ErrorCode::Conflict {
+                "Your local changes would be overwritten by this checkout. Commit or discard them first.".to_string()
+            } else {
+                err(e)
+            });
+        }
     }
     repo.set_head(&format!("refs/heads/{name}")).map_err(err)
 }
@@ -139,11 +164,13 @@ pub async fn rename_local_branch(path: String, name: String, new_name: String) -
 }
 
 #[tauri::command]
-pub async fn create_branch(path: String, name: String) -> Result<(), String> {
+pub async fn create_branch(path: String, name: String, at: Option<String>) -> Result<(), String> {
     let label = format!("Create branch {}", name.trim());
-    crate::undo::recorded(&path.clone(), label, crate::undo::Kind::Keep, || async move {
+    // Branching at another commit changes the files too.
+    let kind = if at.is_some() { crate::undo::Kind::Switch } else { crate::undo::Kind::Keep };
+    crate::undo::recorded(&path.clone(), label, kind, || async move {
         tauri::async_runtime::spawn_blocking(move || {
-            create_and_checkout(&Repository::discover(&path).map_err(err)?, &name)
+            create_and_checkout_at(&Repository::discover(&path).map_err(err)?, &name, at.as_deref())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -371,6 +398,29 @@ mod tests {
     }
 
     #[test]
+    fn creates_a_branch_at_another_commit() {
+        use crate::history::test_support::{commit_file, new_repo};
+        let (dir, repo) = new_repo("branch-at");
+        let a = commit_file(&repo, &dir, "f.txt", "a", "A");
+        let b = commit_file(&repo, &dir, "f.txt", "b", "B");
+        let (a, b) = (a.to_string(), b.to_string());
+
+        assert!(create_and_checkout_at(&repo, "x", Some("nope")).unwrap_err().contains("not a commit id"));
+        // Uncommitted edits the checkout would overwrite stop it and leave no branch behind.
+        std::fs::write(dir.join("f.txt"), "mine").unwrap();
+        assert!(create_and_checkout_at(&repo, "old", Some(&a)).unwrap_err().contains("local changes"));
+        assert!(repo.find_branch("old", BranchType::Local).is_err());
+        assert_eq!(repo.head().unwrap().target().unwrap().to_string(), b);
+
+        std::fs::write(dir.join("f.txt"), "b").unwrap();
+        create_and_checkout_at(&repo, "old", Some(&a)).unwrap();
+        assert_eq!(repo.head().unwrap().shorthand(), Ok("old"));
+        assert_eq!(repo.head().unwrap().target().unwrap().to_string(), a);
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "a");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn lists_branches_alphabetically_and_flags_head() {
         let dir = std::env::temp_dir().join(format!("gc-branches-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -404,28 +454,28 @@ mod tests {
         let repo = Repository::init(&dir).unwrap();
 
         // Unborn branch: nothing to branch from.
-        assert!(create_and_checkout(&repo, "x").unwrap_err().contains("first commit"));
+        assert!(create_and_checkout_at(&repo, "x", None).unwrap_err().contains("first commit"));
 
         let sig = Signature::now("t", "t@example.com").unwrap();
         let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
         let c = repo.commit(Some("refs/heads/main"), &sig, &sig, "c", &tree, &[]).unwrap();
         repo.set_head("refs/heads/main").unwrap();
 
-        assert!(create_and_checkout(&repo, "  ").is_err());
+        assert!(create_and_checkout_at(&repo, "  ", None).is_err());
         for bad in ["a b", "a..b", "-x", "x.lock", "HEAD", "a~1", "/x"] {
-            assert!(create_and_checkout(&repo, bad).is_err(), "{bad} should be rejected");
+            assert!(create_and_checkout_at(&repo, bad, None).is_err(), "{bad} should be rejected");
         }
-        assert!(create_and_checkout(&repo, "main").unwrap_err().contains("already exists"));
+        assert!(create_and_checkout_at(&repo, "main", None).unwrap_err().contains("already exists"));
 
         // Uncommitted work survives the checkout.
         std::fs::write(dir.join("wip.txt"), "work").unwrap();
-        create_and_checkout(&repo, " feature/login ").unwrap();
+        create_and_checkout_at(&repo, " feature/login ", None).unwrap();
         assert_eq!(repo.head().unwrap().shorthand(), Ok("feature/login"));
         assert_eq!(repo.head().unwrap().target(), Some(c));
         assert_eq!(std::fs::read_to_string(dir.join("wip.txt")).unwrap(), "work");
 
         // "feature" would collide with the existing "feature/login" ref directory.
-        assert!(create_and_checkout(&repo, "feature").is_err());
+        assert!(create_and_checkout_at(&repo, "feature", None).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

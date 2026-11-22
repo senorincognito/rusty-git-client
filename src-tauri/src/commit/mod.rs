@@ -1,4 +1,6 @@
+pub mod compare;
 pub mod file_history;
+pub mod patch;
 
 use git2::{Delta, DiffFindOptions, DiffFormat, DiffOptions, Oid, Repository};
 use serde::Serialize;

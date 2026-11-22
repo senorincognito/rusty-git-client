@@ -1,4 +1,4 @@
-import { ask, message, open } from "@tauri-apps/plugin-dialog";
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { t } from "@/i18n";
 
 /** Shows the native folder picker; resolves to null if cancelled. */
@@ -6,6 +6,10 @@ export async function pickFolder(title = t.welcome.pickerTitle): Promise<string 
   const selected = await open({ directory: true, multiple: false, title });
   return typeof selected === "string" ? selected : null;
 }
+
+/** Shows the native save dialog; resolves to the chosen file path, or null if cancelled. */
+export const pickSavePath = (title: string, defaultName: string, extension: string, filterName: string) =>
+  save({ title, defaultPath: defaultName, filters: [{ name: filterName, extensions: [extension] }] });
 
 /** Native yes/no dialog. */
 export const confirmDialog = (message: string, title: string, danger = false, okLabel = t.common.delete) =>

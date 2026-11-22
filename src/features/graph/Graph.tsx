@@ -35,6 +35,14 @@ function curve(x1: number, y1: number, x2: number, y2: number) {
 }
 
 /** The commit HEAD points at (the tip of the checked-out branch, or the detached HEAD). */
+const MOD = /Mac/.test(navigator.userAgent) ? "Cmd" : "Ctrl";
+
+const copyText = (text: string) => navigator.clipboard?.writeText(text).catch(() => {});
+
+/** What "Copy Commit Info" puts on the clipboard: the id, the author, the date and the subject. */
+const commitInfo = (row: GraphRow) =>
+  [row.id, `${row.author} <${row.email}>`, new Date(row.time * 1000).toLocaleString(), "", row.summary].join("\n");
+
 const isCurrent = (row: GraphRow) => !row.isWip && !row.isStash && row.refs.some((r) => r.isHead);
 
 function RowGraph({ row, width }: { row: GraphRow; width: number }) {
@@ -160,9 +168,16 @@ export default function Graph({
   onRebaseOnto,
   onDeleteBranch,
   onAddTag,
+  onNewBranch,
+  onSavePatch,
+  onCompare,
+  onSquashIntoParent,
+  onEditCommit,
   onDeleteTag,
   hasChanges,
   detached,
+  branch,
+  rebaseBusy,
   searchOpen,
   searchFocus,
   onCloseSearch,
@@ -205,8 +220,22 @@ export default function Graph({
   onDeleteBranch: (ref: RefLabel) => void;
   /** Tag this commit (opens the name dialog). */
   onAddTag: (commit: { id: string; shortId: string }) => void;
+  /** Create a branch at this commit (opens the name dialog). */
+  onNewBranch: (commit: { id: string; shortId: string }) => void;
+  /** Write this commit to a patch file (asks where). */
+  onSavePatch: (commit: { id: string; shortId: string }) => void;
+  /** List what differs between this commit and the working directory. */
+  onCompare: (commit: { id: string; shortId: string }) => void;
+  /** Meld this commit into its parent (`fixup`: without its message). */
+  onSquashIntoParent: (commit: { id: string; shortId: string }, fixup: boolean) => void;
+  /** Stop the branch at this commit for editing. */
+  onEditCommit: (commit: { id: string; shortId: string }) => void;
   /** Delete a local tag by name (asks first). */
   onDeleteTag: (name: string) => void;
+  /** The checked-out branch (null when HEAD is detached): named in the menu's rebase and reset entries. */
+  branch: string | null;
+  /** A rebase is stopped (for editing, or on conflicts): rewriting the history waits until it is finished. */
+  rebaseBusy: boolean;
   /** There are uncommitted changes, so a stash can't be applied cleanly. */
   hasChanges: boolean;
   /** HEAD is detached, so a cherry-pick or revert has no branch to land on. */
@@ -295,6 +324,31 @@ export default function Graph({
     return true;
   });
 
+  // Shortcuts that act on the selected commit (or, for a new branch, the checked-out one): Ctrl/Cmd+Shift+B new branch,
+  // +Shift+G new tag, +C copy the SHA (unless text is selected, which then keeps its normal copy), +Shift+C copy the info.
+  useEffect(() => {
+    if (!keyboard) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey) return;
+      if (!(MOD === "Cmd" ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (!(key === "c" || ((key === "b" || key === "g") && e.shiftKey))) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "")) return;
+      if (target?.closest?.(".xterm") || document.querySelector(".ctxmenu, .modal-backdrop")) return;
+      if (key === "c" && !e.shiftKey && window.getSelection()?.toString()) return;
+      const row = rows.find((r) => r.id === selectedId) ?? (key === "b" ? rows.find(isCurrent) : undefined);
+      if (!row || row.isWip || row.isStash) return;
+      e.preventDefault();
+      const commit = { id: row.id, shortId: row.shortId };
+      if (key === "b") onNewBranch(commit);
+      else if (key === "g") onAddTag(commit);
+      else copyText(e.shiftKey ? commitInfo(row) : row.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keyboard, rows, selectedId, onNewBranch, onAddTag]);
+
   // Keep the selected row in view when the selection moves (the list is virtualised, so scroll by arithmetic).
   useEffect(() => {
     const el = scroller.current;
@@ -382,6 +436,21 @@ export default function Graph({
         : rows.find((r) => r.onHead && !r.isWip && !r.isStash)?.id === menu.row.id
           ? t.graph.rebaseNothingAfter
           : undefined;
+
+  // The quick actions rewrite the branch from this commit on: it must be on the checked-out branch, have a parent and
+  // not be a merge (the backend checks the rest, e.g. that the parent can take a squash).
+  const quickReason = (needsParent: boolean) =>
+    !menu
+      ? undefined
+      : rebaseBusy
+        ? t.graph.quickBusy
+        : !menu.row.onHead
+          ? t.graph.quickNotOnBranch
+          : menu.row.parents.length > 1
+            ? t.graph.quickMerge
+            : needsParent && menu.row.parents.length === 0
+              ? t.graph.quickFirst
+              : undefined;
 
   // "Check out" for the branches whose tip is the clicked commit: one item, or a group when there are several.
   const checkoutItems = (row: GraphRow): MenuItem[] => {
@@ -642,98 +711,140 @@ export default function Graph({
             x={menu.x}
             y={menu.y}
             onClose={closeMenu}
-            items={[
-              ...deleteItems(menu.row),
-              ...deleteTagItems(menu.row),
-              ...copyNameItems(menu.row),
-              ...checkoutItems(menu.row),
-              ...branchActionItems(menu.row),
-              {
-                label: t.graph.checkoutCommit,
-                disabled: isCurrent(menu.row),
-                title: t.graph.checkoutCommitHint,
-                onClick: () => onCheckoutCommit({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.cherryPick,
-                disabled: detached,
-                title: detached ? t.graph.cherryPickDetached : t.graph.cherryPickHint,
-                onClick: () => onCherryPick({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.revert,
-                disabled: detached,
-                title: detached ? t.graph.cherryPickDetached : t.graph.revertHint,
-                onClick: () => onRevert({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.addTag,
-                title: t.graph.addTagHint,
-                onClick: () => onAddTag({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.copySha,
-                title: t.graph.copyShaHint,
-                onClick: () => {
-                  navigator.clipboard?.writeText(menu.row.id).catch(() => {});
+            items={(() => {
+              const commit = { id: menu.row.id, shortId: menu.row.shortId };
+              return [
+                ...deleteItems(menu.row),
+                ...deleteTagItems(menu.row),
+                ...copyNameItems(menu.row),
+                ...checkoutItems(menu.row),
+                ...branchActionItems(menu.row),
+                {
+                  label: t.graph.newBranch,
+                  shortcut: `${MOD}+Shift+B`,
+                  title: t.graph.newBranchHint,
+                  onClick: () => onNewBranch(commit),
                 },
-              },
-              {
-                label: t.graph.rename,
-                separatorBefore: true,
-                disabled: !menu.row.onHead,
-                title: menu.row.onHead
-                  ? undefined
-                  : menu.row.isStash
-                    ? t.graph.renameStash
-                    : t.graph.renameNotOnBranch,
-                onClick: () => onRenameCommit({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.rebase,
-                disabled: rebaseReason !== undefined,
-                title: rebaseReason ?? t.graph.rebaseHint,
-                onClick: () => onInteractiveRebase({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.drop,
-                danger: true,
-                disabled: dropReason !== undefined,
-                title: dropReason ?? t.graph.dropHint,
-                onClick: () => onDropCommit({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              {
-                label: t.graph.fastForward,
-                separatorBefore: true,
-                disabled: menu.row.isStash || menu.row.onHead,
-                title: menu.row.isStash
-                  ? t.graph.fastForwardStash
-                  : menu.row.onHead
-                    ? t.graph.fastForwardContained
-                    : t.graph.fastForwardHint,
-                onClick: () => onFastForward({ id: menu.row.id, shortId: menu.row.shortId }),
-              },
-              // One group; the three reset modes open to its right.
-              {
-                label: t.graph.reset,
-                disabled: menu.row.isStash,
-                title: menu.row.isStash
-                  ? t.graph.resetStash
-                  : t.graph.resetHint,
-                children: (
-                  [
-                    ["soft", t.graph.resetSoft, t.graph.resetSoftHint],
-                    ["mixed", t.graph.resetMixed, t.graph.resetMixedHint],
-                    ["hard", t.graph.resetHard, t.graph.resetHardHint],
-                  ] as const
-                ).map(([mode, label, title]) => ({
-                  label,
-                  title,
-                  danger: mode === "hard",
-                  onClick: () => onResetCommit({ id: menu.row.id, shortId: menu.row.shortId }, mode),
-                })),
-              },
-            ]}
+                {
+                  label: t.graph.addTag,
+                  shortcut: `${MOD}+Shift+G`,
+                  title: t.graph.addTagHint,
+                  onClick: () => onAddTag(commit),
+                },
+                // Everything that rewrites the branch from this commit on.
+                {
+                  label: t.graph.rebaseGroupLabel,
+                  separatorBefore: true,
+                  children: [
+                    {
+                      label: t.graph.rebase(branch),
+                      disabled: rebaseReason !== undefined,
+                      title: rebaseReason ?? t.graph.rebaseHint,
+                      onClick: () => onInteractiveRebase(commit),
+                    },
+                    { label: t.graph.quickActions, heading: true, separatorBefore: true },
+                    {
+                      label: t.graph.reword,
+                      disabled: !menu.row.onHead,
+                      title: menu.row.onHead ? t.graph.rewordHint : t.graph.renameNotOnBranch,
+                      onClick: () => onRenameCommit(commit),
+                    },
+                    {
+                      label: t.graph.edit,
+                      disabled: quickReason(true) !== undefined || detached,
+                      title: quickReason(true) ?? (detached ? t.graph.cherryPickDetached : t.graph.editHint),
+                      onClick: () => onEditCommit(commit),
+                    },
+                    {
+                      label: t.graph.squashParent,
+                      disabled: quickReason(true) !== undefined,
+                      title: quickReason(true) ?? t.graph.squashParentHint,
+                      onClick: () => onSquashIntoParent(commit, false),
+                    },
+                    {
+                      label: t.graph.fixupParent,
+                      disabled: quickReason(true) !== undefined,
+                      title: quickReason(true) ?? t.graph.fixupParentHint,
+                      onClick: () => onSquashIntoParent(commit, true),
+                    },
+                    {
+                      label: t.graph.drop,
+                      danger: true,
+                      disabled: dropReason !== undefined,
+                      title: dropReason ?? t.graph.dropHint,
+                      onClick: () => onDropCommit(commit),
+                    },
+                  ],
+                },
+                // One group; the three reset modes open to its right.
+                {
+                  label: t.graph.reset(branch),
+                  title: t.graph.resetHint,
+                  children: (
+                    [
+                      ["soft", t.graph.resetSoft, t.graph.resetSoftHint],
+                      ["mixed", t.graph.resetMixed, t.graph.resetMixedHint],
+                      ["hard", t.graph.resetHard, t.graph.resetHardHint],
+                    ] as const
+                  ).map(([mode, label, title]) => ({
+                    label,
+                    title,
+                    danger: mode === "hard",
+                    onClick: () => onResetCommit(commit, mode),
+                  })),
+                },
+                {
+                  label: t.graph.fastForward,
+                  disabled: menu.row.onHead,
+                  title: menu.row.onHead ? t.graph.fastForwardContained : t.graph.fastForwardHint,
+                  onClick: () => onFastForward(commit),
+                },
+                {
+                  label: t.graph.checkoutCommit,
+                  separatorBefore: true,
+                  disabled: isCurrent(menu.row),
+                  title: t.graph.checkoutCommitHint,
+                  onClick: () => onCheckoutCommit(commit),
+                },
+                {
+                  label: t.graph.cherryPick,
+                  disabled: detached,
+                  title: detached ? t.graph.cherryPickDetached : t.graph.cherryPickHint,
+                  onClick: () => onCherryPick(commit),
+                },
+                {
+                  label: t.graph.revert,
+                  disabled: detached,
+                  title: detached ? t.graph.cherryPickDetached : t.graph.revertHint,
+                  onClick: () => onRevert(commit),
+                },
+                {
+                  label: t.graph.savePatch,
+                  disabled: menu.row.parents.length > 1,
+                  title: menu.row.parents.length > 1 ? t.graph.savePatchMerge : t.graph.savePatchHint,
+                  onClick: () => onSavePatch(commit),
+                },
+                {
+                  label: t.graph.compare,
+                  separatorBefore: true,
+                  title: t.graph.compareHint,
+                  onClick: () => onCompare(commit),
+                },
+                {
+                  label: t.graph.copySha,
+                  separatorBefore: true,
+                  shortcut: `${MOD}+C`,
+                  title: t.graph.copyShaHint,
+                  onClick: () => copyText(menu.row.id),
+                },
+                {
+                  label: t.graph.copyInfo,
+                  shortcut: `${MOD}+Shift+C`,
+                  title: t.graph.copyInfoHint,
+                  onClick: () => copyText(commitInfo(menu.row)),
+                },
+              ];
+            })()}
           />
         )}
       </div>

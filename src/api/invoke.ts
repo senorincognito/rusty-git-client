@@ -16,6 +16,7 @@ const READS: Record<string, Panel> = {
   get_status: "right",
   get_head_commit: "right",
   get_commit_detail: "right",
+  get_compare_detail: "right",
 };
 
 // Commands that run in the background or have their own indicator, so they must not light up the panels.
@@ -28,6 +29,8 @@ const QUIET = new Set([
   "search_commits",
   "get_file_diff",
   "get_working_diff",
+  "get_compare_diff",
+  "save_patch_cmd",
   "get_file_history",
   "open_repo",
   "answer_credentials",

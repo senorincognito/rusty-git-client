@@ -32,7 +32,7 @@
   nothing is lost.
 
 ## Dropping a commit
-- Right-click a commit on the current branch and choose **Drop commit** (greyed out, with a tooltip, on other
+- Right-click a commit on the current branch and choose **Interactive Rebase > Drop…** (greyed out, with a tooltip, on other
   branches' commits, stashes and the first commit). After a confirmation the commit disappears from the branch
   together with its changes in the working directory. Commits after it are re-created on top of its parent
   (new ids, same changes, authors and messages), like a drop in an interactive rebase.
@@ -44,7 +44,7 @@
   commits stay recoverable through `git reflog` for a while.
 
 ## Resetting to a commit
-- Right-click any commit, point at **Reset to this commit** (a menu group: its submenu opens to the right on
+- Right-click any commit, point at **Reset '<branch>' to Here…** (a menu group: its submenu opens to the right on
   hover, click or the right arrow key) and choose **Soft**, **Mixed** or **Hard** (the commits of other lines of
   history work too; stashes don't). Each asks first, spelling out what happens:
   - **soft** moves only the branch; the staging area and your files are untouched, so the removed commits' changes

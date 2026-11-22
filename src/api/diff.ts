@@ -33,6 +33,10 @@ export const getFileDiff = (
   fullFile: boolean,
 ) => invoke<FileDiff>("get_file_diff", { path, id, file, oldPath, fullFile });
 
+/** One file of a commit compared with the working directory (commit = old side, working directory = new side). */
+export const getCompareDiff = (path: string, id: string, file: string, oldPath: string | null, fullFile: boolean) =>
+  invoke<FileDiff>("get_compare_diff", { path, id, file, oldPath, fullFile });
+
 /**
  * A file's uncommitted changes. `staged` compares HEAD with the index (what the next commit
  * contains); otherwise the index with the file on disk. Untracked files show as all additions.

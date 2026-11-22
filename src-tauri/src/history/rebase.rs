@@ -1,4 +1,4 @@
-//! Interactive rebase: pick, reword, squash and drop commits, in a new order if wanted.
+//! Interactive rebase: pick, reword, squash, fixup and drop commits, in a new order if wanted.
 
 use std::collections::HashMap;
 
@@ -37,7 +37,7 @@ pub struct RebasePlan {
 /// The commits an interactive rebase onto `base` covers: every commit after it on the current
 /// branch's own (first-parent) line of history, newest first. `base` itself is not included, like
 /// `git rebase -i <base>`.
-fn rebase_plan(repo: &Repository, base_id: &str) -> Result<RebasePlan, String> {
+pub(super) fn rebase_plan(repo: &Repository, base_id: &str) -> Result<RebasePlan, String> {
     let base = Oid::from_str(base_id).map_err(err)?;
     let head = repo.head().and_then(|h| h.peel_to_commit()).map_err(|_| "There are no commits yet".to_string())?;
     let mut commits = Vec::new();
@@ -77,6 +77,8 @@ pub enum RebaseAction {
     Reword,
     /// Meld the commit into the one before it (older), appending its message.
     Squash,
+    /// Like `Squash`, but the commit's message is thrown away.
+    Fixup,
     /// Remove the commit and its changes from the branch.
     Drop,
 }
@@ -197,7 +199,7 @@ fn apply_rebase_ordered(
         let oid = Oid::from_str(&c.id).map_err(err)?;
         let step = chosen.get(c.id.as_str());
         match step.map_or(RebaseAction::Pick, |s| s.action) {
-            RebaseAction::Squash => {
+            action @ (RebaseAction::Squash | RebaseAction::Fixup) => {
                 if c.is_merge {
                     return Err(format!("{} is a merge commit and can't be squashed", c.short_id));
                 }
@@ -211,7 +213,9 @@ fn apply_rebase_ordered(
                     return Err(format!("{} can't be squashed into a commit that is dropped", c.short_id));
                 }
                 target.squashed.push(oid);
-                target.squashed_messages.push(c.message.clone());
+                if action == RebaseAction::Squash {
+                    target.squashed_messages.push(c.message.clone());
+                }
                 target.last_pos = pos;
             }
             RebaseAction::Drop => groups.push(RebaseGroup {
@@ -363,6 +367,82 @@ fn replay_group<'r>(repo: &'r Repository, members: &[Oid], parents: &[Commit<'r>
     Ok(tree)
 }
 
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SquashInfo {
+    pub parent_short_id: String,
+    pub parent_summary: String,
+    /// The parent is already on the upstream: squashing rewrites published history.
+    pub pushed: bool,
+    /// Commits after the squashed one that are rebuilt (new ids).
+    pub later_commits: usize,
+}
+
+/// The commit before `id` (the one it would be melded into) and the base of the rebase that does it.
+fn squash_base<'r>(repo: &'r Repository, id: &str) -> Result<(Commit<'r>, Oid), String> {
+    let oid = Oid::from_str(id).map_err(err)?;
+    let commit = repo.find_commit(oid).map_err(err)?;
+    if commit.parent_count() != 1 {
+        return Err(if commit.parent_count() == 0 {
+            "The first commit has no commit before it to squash into".to_string()
+        } else {
+            "A merge commit can't be squashed into its parent".to_string()
+        });
+    }
+    let parent = commit.parent(0).map_err(err)?;
+    if parent.parent_count() != 1 {
+        return Err(if parent.parent_count() == 0 {
+            "The commit before it is the first commit of the repository, which a rebase can't change".to_string()
+        } else {
+            "The commit before it is a merge commit, which can't take a squash".to_string()
+        });
+    }
+    let base = parent.parent_id(0).map_err(err)?;
+    Ok((parent, base))
+}
+
+fn squash_info(repo: &Repository, id: &str) -> Result<SquashInfo, String> {
+    let (parent, base) = squash_base(repo, id)?;
+    let plan = rebase_plan(repo, &base.to_string())?;
+    let at = plan.commits.iter().position(|c| c.id == id).ok_or("The commit is not on the current branch")?;
+    Ok(SquashInfo {
+        parent_short_id: parent.id().to_string()[..7].to_string(),
+        parent_summary: parent.summary().ok().flatten().unwrap_or("").to_string(),
+        pushed: is_pushed(repo, parent.id()),
+        later_commits: at,
+    })
+}
+
+/// Melds `id` into its parent (a squash keeps both messages, a fixup only the parent's) with the interactive
+/// rebase engine, so the rules and the result are the same as choosing it in the rebase screen.
+fn squash_into_parent(repo: &Repository, id: &str, fixup: bool) -> Result<(), String> {
+    let (_, base) = squash_base(repo, id)?;
+    let base = base.to_string();
+    let plan = rebase_plan(repo, &base)?;
+    let step = RebaseStep {
+        id: id.to_string(),
+        action: if fixup { RebaseAction::Fixup } else { RebaseAction::Squash },
+        message: None,
+    };
+    apply_rebase_ordered(repo, &base, &plan.head_id, &[step], &[])
+}
+
+/// What squashing a commit into its parent would rewrite; rejects if it can't be squashed.
+#[tauri::command]
+pub async fn get_squash_info(path: String, id: String) -> Result<SquashInfo, String> {
+    blocking(path, move |r| squash_info(r, &id)).await
+}
+
+/// Squashes (or, with `fixup`, fixes up) a commit into its parent.
+#[tauri::command]
+pub async fn squash_into_parent_cmd(path: String, id: String, fixup: bool) -> Result<(), String> {
+    let label = format!("{} {}", if fixup { "Fixup" } else { "Squash" }, &id[..7.min(id.len())]);
+    crate::undo::recorded(&path.clone(), label, crate::undo::Kind::Switch, || {
+        blocking(path, move |r| squash_into_parent(r, &id, fixup))
+    })
+    .await
+}
+
 /// The commits an interactive rebase onto `id` would cover (newest first).
 #[tauri::command]
 pub async fn get_rebase_plan(path: String, id: String) -> Result<RebasePlan, String> {
@@ -444,6 +524,67 @@ mod tests {
             .unwrap();
         assert!(rebase_plan(&repo, &side.to_string()).unwrap_err().contains("own line"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn squash_and_fixup_into_the_parent() {
+        let (dir, repo) = new_repo("quick-squash");
+        let a = commit_file(&repo, &dir, "a.txt", "1", "a");
+        let b = commit_file(
+            &repo,
+            &dir,
+            "a.txt",
+            "2",
+            "b
+
+about b",
+        );
+        let c = commit_file(&repo, &dir, "a.txt", "3", "c");
+        let d = commit_file(&repo, &dir, "a.txt", "4", "d");
+        repo.config().unwrap().set_str("user.name", "Editor").unwrap();
+        repo.config().unwrap().set_str("user.email", "e@example.com").unwrap();
+
+        // The first two commits have nothing (rewritable) before them.
+        assert!(squash_info(&repo, &a.to_string()).unwrap_err().contains("first commit"));
+        assert!(squash_into_parent(&repo, &b.to_string(), false).unwrap_err().contains("first commit"));
+
+        let info = squash_info(&repo, &c.to_string()).unwrap();
+        assert_eq!((info.parent_short_id.as_str(), info.parent_summary.as_str()), (&b.to_string()[..7], "b"));
+        assert_eq!(info.later_commits, 1);
+        assert!(!info.pushed);
+
+        // Squash keeps both messages, fixup only the parent's; d is rebuilt on top with its own message.
+        squash_into_parent(&repo, &c.to_string(), false).unwrap();
+        assert_eq!(log(&repo), ["d", "b", "a"]);
+        let tip = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(tip.tree_id(), repo.find_commit(d).unwrap().tree_id());
+        assert_eq!(
+            tip.parent(0).unwrap().message(),
+            Ok("b
+
+about b
+
+c
+")
+        );
+
+        let b2 = tip.parent_id(0).unwrap();
+        squash_into_parent(&repo, &tip.id().to_string(), true).unwrap();
+        assert_eq!(log(&repo), ["b", "a"]);
+        let tip = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(
+            tip.message(),
+            Ok("b
+
+about b
+
+c
+"),
+            "the fixup's own message is dropped"
+        );
+        assert_eq!(tip.tree_id(), repo.find_commit(d).unwrap().tree_id(), "but its content is kept");
+        assert_ne!(tip.id(), b2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

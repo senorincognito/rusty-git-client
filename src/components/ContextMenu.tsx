@@ -14,6 +14,10 @@ export interface MenuItem {
   checked?: boolean;
   /** Draws a dividing line above this item. */
   separatorBefore?: boolean;
+  /** A muted caption instead of an entry: not clickable, skipped by the keyboard. */
+  heading?: boolean;
+  /** The key combination that does the same, shown muted at the right edge (display only; the owner handles the key). */
+  shortcut?: string;
   /**
    * Makes this a group: the item opens a submenu with these entries, snapped to the right of the
    * menu, on hover, on click or with the right arrow key.
@@ -138,6 +142,16 @@ function Panel({
       >
         {items.map((item, index) => {
           const isGroup = !!item.children?.length;
+          if (item.heading) {
+            return (
+              <Fragment key={item.label}>
+                {item.separatorBefore && <div className="ctxsep" role="separator" />}
+                <div className="ctxheading" role="presentation">
+                  {item.label}
+                </div>
+              </Fragment>
+            );
+          }
           return (
             <Fragment key={item.label}>
               {item.separatorBefore && <div className="ctxsep" role="separator" />}
@@ -181,6 +195,7 @@ function Panel({
                     </span>
                   )}
                   {item.label}
+                  {item.shortcut && !isGroup && <span className="ctxshortcut">{item.shortcut}</span>}
                   {isGroup && (
                     <span className="ctxarrow" aria-hidden="true">
                       ▸

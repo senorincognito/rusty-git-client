@@ -3,6 +3,7 @@ import { confirmDialog } from "@/api/dialog";
 import {
   discardHunk,
   discardLines,
+  getCompareDiff,
   getFileDiff,
   getWorkingDiff,
   stageHunk,
@@ -24,8 +25,15 @@ const ROW_H = 20;
 const CONTEXT = 2 * ROW_H;
 const OVERSCAN = 20;
 
-/** Where the diff comes from: a commit, or the staged / unstaged changes of the working tree. */
-export type DiffSource = { kind: "commit"; id: string; shortId: string } | { kind: "staged" } | { kind: "unstaged" };
+/**
+ * Where the diff comes from: a commit, the staged / unstaged changes of the working tree, or a commit compared with
+ * the working directory (the commit is the old side).
+ */
+export type DiffSource =
+  | { kind: "commit"; id: string; shortId: string }
+  | { kind: "compare"; id: string; shortId: string }
+  | { kind: "staged" }
+  | { kind: "unstaged" };
 
 export interface DiffFile {
   path: string;
@@ -112,7 +120,9 @@ export default function FileDiff({
   const start = useLatestRequest();
 
   const commitId = source.kind === "commit" ? source.id : null;
+  const compareId = source.kind === "compare" ? source.id : null;
   const staged = source.kind === "staged";
+  // Anything that reads the working directory: it can change under the open diff.
   const isWorking = source.kind !== "commit";
   const oldPath = file.oldPath ?? null;
 
@@ -120,8 +130,10 @@ export default function FileDiff({
     () =>
       commitId !== null
         ? getFileDiff(path, commitId, file.path, oldPath, full)
-        : getWorkingDiff(path, file.path, staged, full),
-    [path, commitId, staged, file.path, oldPath, full],
+        : compareId !== null
+          ? getCompareDiff(path, compareId, file.path, oldPath, full)
+          : getWorkingDiff(path, file.path, staged, full),
+    [path, commitId, compareId, staged, file.path, oldPath, full],
   );
 
   // Reload without clearing what is shown, so the scroll position survives.
@@ -373,7 +385,14 @@ export default function FileDiff({
   const gutter = `${Math.max(String(maxNo).length, 2) + 1}ch`;
   // Side by side: each half is as wide as the longest line (so both scroll sideways together and stay aligned).
   const columns = Math.min(300, lines.reduce((m, l) => Math.max(m, l.text.length), 40));
-  const origin = source.kind === "commit" ? source.shortId : source.kind === "staged" ? t.diff.staged : t.diff.unstaged;
+  const origin =
+    source.kind === "commit"
+      ? source.shortId
+      : source.kind === "compare"
+        ? t.diff.compareOrigin(source.shortId)
+        : source.kind === "staged"
+          ? t.diff.staged
+          : t.diff.unstaged;
   const hunkCount = diff?.blocks.length ?? 0;
 
   return (
@@ -437,7 +456,7 @@ export default function FileDiff({
         {diff?.binary && <p className="muted pad">{t.diff.binary}</p>}
         {diff && !diff.binary && lines.length === 0 && (
           <p className="muted pad">
-            {isWorking
+            {source.kind === "staged" || source.kind === "unstaged"
               ? t.diff.noWorkingChanges(source.kind === "staged" ? t.diff.staged : t.diff.unstaged)
               : t.diff.noContentChanges}
           </p>

@@ -32,6 +32,23 @@ export interface CommitDetail {
 export const getCommitDetail = (path: string, id: string) =>
   invoke<CommitDetail>("get_commit_detail", { path, id });
 
+/** A commit compared with the working directory. */
+export interface CompareDetail {
+  shortId: string;
+  summary: string;
+  /** What differs, with the commit as the old side. */
+  files: CommitFile[];
+  totalFiles: number;
+  truncated: boolean;
+}
+
+export const getCompareDetail = (path: string, id: string) =>
+  invoke<CompareDetail>("get_compare_detail", { path, id });
+
+/** Writes a commit as a `git format-patch` file at `dest`. */
+export const savePatch = (path: string, id: string, dest: string) =>
+  invoke<void>("save_patch_cmd", { path, id, dest });
+
 /** One commit that changed a file. `path` is the file's name in that commit (it differs before a rename). */
 export interface HistoryEntry {
   id: string;

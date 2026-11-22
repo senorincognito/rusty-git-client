@@ -32,6 +32,13 @@
   span {
     color: $muted;
   }
+
+  // The buttons sit side by side (the other children of the banner stack their lines).
+  > .banner-actions {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+  }
 }
 
 // Covers the panel while stage / unstage / discard / commit runs. It fades in after a short delay, so quick

@@ -1,13 +1,29 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { ChangeKind } from "@/api/changes";
-import type { CommitFile, HistoryEntry } from "@/api/commit";
-import { confirmDialog, showError, showInfo } from "@/api/dialog";
+import { savePatch, type CommitFile, type HistoryEntry } from "@/api/commit";
+import { confirmDialog, pickSavePath, showError, showInfo } from "@/api/dialog";
 import { checkoutCommit, checkoutLocalBranch, checkoutRemoteBranch, countUnmergedCommits, deleteLocalBranch } from "@/api/branches";
 import { countUnmergedRemoteCommits, deleteRemoteBranch } from "@/api/remotes";
 import { deleteTag, searchCommits, type RefLabel, type SearchHit } from "@/api/graph";
 import { applyStash, dropStash, popStash } from "@/api/stash";
-import { cherryPick, dropLatestCommit, fastForward, getDropInfo, getRebaseOntoInfo, getResetInfo, mergeBranch, rebaseOnto, resetToCommit, revertCommit, type ResetMode } from "@/api/history";
+import {
+  cherryPick,
+  dropLatestCommit,
+  editCommit,
+  fastForward,
+  getDropInfo,
+  getRebaseOntoInfo,
+  getRebaseState,
+  getResetInfo,
+  getSquashInfo,
+  mergeBranch,
+  rebaseOnto,
+  resetToCommit,
+  revertCommit,
+  squashIntoParent,
+  type ResetMode,
+} from "@/api/history";
 import { deleteFile } from "@/api/files";
 import { openRepo, type RepoInfo } from "@/api/repo";
 import { termList } from "@/api/terminal";
@@ -19,11 +35,13 @@ import BusyBar from "@/components/BusyBar";
 import ResizablePanel from "@/components/ResizablePanel";
 import Changes from "@/features/changes/Changes";
 import CommitDetail from "@/features/commit/CommitDetail";
+import CompareDetail from "@/features/commit/CompareDetail";
 import StashDialog from "@/features/changes/StashDialog";
 import FileHistory from "@/features/commit/FileHistory";
 import FileDiff from "@/features/commit/FileDiff";
 import ConflictView from "@/features/conflicts/ConflictView";
 import Graph from "@/features/graph/Graph";
+import NewBranchDialog from "@/features/graph/NewBranchDialog";
 import TagDialog from "@/features/graph/TagDialog";
 import InteractiveRebase from "@/features/rebase/InteractiveRebase";
 import RenameCommit from "@/features/rename/RenameCommit";
@@ -91,6 +109,16 @@ export default function RepoView({
   const [selectedCommit, setSelectedCommit] = useState<{ id: string; shortId: string } | null>(null);
   // A file of the selected commit shown in the centre instead of the graph.
   const [openFile, setOpenFile] = useState<CommitFile | null>(null);
+  // "Compare to Local Changes": the commit whose differences to the working directory fill the right panel, and the
+  // file of them shown in the centre.
+  const [comparing, setComparing] = useState<{ id: string; shortId: string } | null>(null);
+  const [compareFile, setCompareFile] = useState<CommitFile | null>(null);
+  const closeCompare = useCallback(() => {
+    setComparing(null);
+    setCompareFile(null);
+  }, []);
+  // A rebase is stopped (to edit a commit, or on conflicts): the history can't be rewritten again until it's finished.
+  const [rebaseStopped, setRebaseStopped] = useState(false);
   // An uncommitted file (staged or not) shown in the centre; chosen from the Changes panel.
   const [openWorkingFile, setOpenWorkingFile] = useState<{ path: string; staged: boolean; status: ChangeKind } | null>(null);
   // A conflicted file (path) shown in the centre in the conflict view; chosen from the Changes panel.
@@ -153,6 +181,7 @@ export default function RepoView({
       setOpenWorkingFile(null);
       setResolving(null);
       setHistory(null);
+      setCompareFile(null);
     }
     setTab(next);
   };
@@ -165,6 +194,7 @@ export default function RepoView({
   // goes back to the working-directory changes.
   const startRebase = (base: { id: string; shortId: string }) => {
     setRenaming(null);
+    closeCompare();
     closeCommit();
     setOpenWorkingFile(null);
     setResolving(null);
@@ -179,6 +209,7 @@ export default function RepoView({
   }, []);
 
   const selectCommit = (commit: { id: string; shortId: string }) => {
+    closeCompare();
     setSelectedCommit(commit);
     setOpenFile(null);
     setOpenWorkingFile(null);
@@ -197,6 +228,59 @@ export default function RepoView({
       await showError(String(e), t.repo.dropTitle);
     }
   };
+
+  // Right-click > Squash / Fixup into Parent: the rebase engine melds the commit into the one before it.
+  const squashCommit = async (commit: { id: string; shortId: string }, fixup: boolean) => {
+    const title = fixup ? t.repo.fixupTitle : t.repo.squashTitle;
+    try {
+      const info = await getSquashInfo(path, commit.id);
+      const text = t.repo.squashConfirm(info, commit.shortId, fixup);
+      if (!(await confirmDialog(text, title, info.pushed, fixup ? t.repo.fixupOk : t.repo.squashOk))) return;
+      await squashIntoParent(path, commit.id, fixup);
+      closeCommit(); // the melded commit (and the ones after it) have new ids
+      reload();
+    } catch (e) {
+      await showError(String(e), title);
+    }
+  };
+
+  // Right-click > Edit: the branch stops at the commit; the Changes panel then offers Continue and Abort.
+  const editAt = async (commit: { id: string; shortId: string }) => {
+    try {
+      await editCommit(path, commit.id);
+      closeCommit();
+      setOpenWorkingFile(null);
+      reload();
+      await showInfo(t.repo.editStopped(commit.shortId), t.repo.editTitle);
+    } catch (e) {
+      reload(); // a failed start may still have left a stopped rebase behind
+      await showError(String(e), t.repo.editTitle);
+    }
+  };
+
+  // Right-click > Save as Patch: the native save dialog picks the file.
+  const savePatchOf = async (commit: { id: string; shortId: string }) => {
+    try {
+      const dest = await pickSavePath(t.repo.savePatchTitle, `${commit.shortId}.patch`, "patch", t.repo.patchFilter);
+      if (dest) await savePatch(path, commit.id, dest);
+    } catch (e) {
+      await showError(String(e), t.repo.savePatchTitle);
+    }
+  };
+
+  // Right-click > Compare to Local Changes: the right panel lists the files that differ from the working directory.
+  const compareWithLocal = (commit: { id: string; shortId: string }) => {
+    setRenaming(null);
+    closeCommit();
+    setOpenWorkingFile(null);
+    setResolving(null);
+    setHistory(null);
+    setCompareFile(null);
+    setComparing(commit);
+  };
+
+  // Right-click > New Branch: asks for the name, then creates the branch at the commit and checks it out.
+  const [branching, setBranching] = useState<{ id: string; shortId: string } | null>(null);
 
   // Right-click > Reset to this commit (soft / mixed / hard): show the consequences, then reset.
   const resetCommit = async (commit: { id: string; shortId: string }, mode: ResetMode) => {
@@ -372,6 +456,17 @@ export default function RepoView({
     openRepo(path).then(onRepoChange).catch(() => {});
   }, [path, onRepoChange]);
 
+  // Whether a rebase is stopped; asked again after every change (Continue and Abort end it).
+  useEffect(() => {
+    let current = true;
+    getRebaseState(path)
+      .then((s) => current && setRebaseStopped(s !== null))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [path, graphKey]);
+
   // Follow changes made outside the app (terminal, editor, other tools).
   useEffect(() => {
     watchRepo(path).catch(() => {});
@@ -529,20 +624,22 @@ export default function RepoView({
               {/* Everything of the other tabs stays mounted (just hidden) while the Files tab shows a file. */}
               <div className={"center-pane" + (filesMode ? " hidden" : "")}>
               {/* The graph stays mounted (just hidden) while a file is open, so its scroll position survives. */}
-              <div className={"center-pane" + (openFile || openWorkingFile || resolving || history ? " hidden" : "")}>
+              <div className={"center-pane" + (openFile || compareFile || openWorkingFile || resolving || history ? " hidden" : "")}>
                 <Graph
                   path={path}
                   refreshKey={graphKey}
                   selectedId={selectedCommit?.id ?? null}
-                  keyboard={!rebasing && !filesMode && !openFile && !openWorkingFile && !resolving && !renaming && !history}
+                  keyboard={!rebasing && !filesMode && !openFile && !compareFile && !openWorkingFile && !resolving && !renaming && !history}
                   onSelectCommit={selectCommit}
                   onSelectWip={() => {
                     closeCommit(); // back to the working-directory changes in the right panel
+                    closeCompare();
                     setRenaming(null);
                     setRebasing(null);
                   }}
                   onRenameCommit={(c) => {
                     setRebasing(null);
+                    closeCompare();
                     setRenaming(c);
                   }}
                   onInteractiveRebase={startRebase}
@@ -559,6 +656,13 @@ export default function RepoView({
                   onRebaseOnto={rebaseOntoBranch}
                   onDeleteBranch={deleteBranchRef}
                   onAddTag={setTagging}
+                  onNewBranch={setBranching}
+                  onSavePatch={savePatchOf}
+                  onCompare={compareWithLocal}
+                  onSquashIntoParent={squashCommit}
+                  onEditCommit={editAt}
+                  branch={repo.detached ? null : repo.head}
+                  rebaseBusy={rebaseStopped}
                   onDeleteTag={deleteTagByName}
                   hasChanges={changeCount > 0}
                   searchOpen={searchOpen && !rebasing}
@@ -573,6 +677,15 @@ export default function RepoView({
                   source={{ kind: "commit", id: selectedCommit.id, shortId: selectedCommit.shortId }}
                   file={openFile}
                   onClose={() => setOpenFile(null)}
+                />
+              )}
+              {compareFile && comparing && !openFile && !rebasing && (
+                <FileDiff
+                  path={path}
+                  source={{ kind: "compare", id: comparing.id, shortId: comparing.shortId }}
+                  file={compareFile}
+                  refreshKey={graphKey}
+                  onClose={() => setCompareFile(null)}
                 />
               )}
               {resolving && !openFile && !rebasing && (
@@ -681,7 +794,17 @@ export default function RepoView({
               }}
             />
           )}
-          {!renaming && selectedCommit && (
+          {!renaming && comparing && (
+            <CompareDetail
+              path={path}
+              commit={comparing}
+              refreshKey={graphKey}
+              selectedPath={compareFile?.path ?? null}
+              onSelectFile={setCompareFile}
+              onClose={closeCompare}
+            />
+          )}
+          {!renaming && !comparing && selectedCommit && (
             <CommitDetail
               path={path}
               commit={selectedCommit}
@@ -707,7 +830,7 @@ export default function RepoView({
           <Changes
             path={path}
             refreshKey={graphKey}
-            hidden={renaming !== null || selectedCommit !== null}
+            hidden={renaming !== null || selectedCommit !== null || comparing !== null}
             selected={openWorkingFile ? { path: openWorkingFile.path, staged: openWorkingFile.staged } : resolving ? { path: resolving, staged: false } : null}
             // A diff would open underneath the rebase screen.
             onSelectFile={(f) => {
@@ -767,6 +890,18 @@ export default function RepoView({
           onClose={() => setTagging(null)}
           onTagged={() => {
             setTagging(null);
+            reload();
+          }}
+        />
+      )}
+      {branching && (
+        <NewBranchDialog
+          path={path}
+          commit={branching}
+          onClose={() => setBranching(null)}
+          onCreated={() => {
+            setBranching(null);
+            setOpenWorkingFile(null); // the files may have changed under an open working-tree diff
             reload();
           }}
         />

@@ -25,6 +25,17 @@ Contributor notes moved out of CLAUDE.md: how it is built and why. What the user
   that differs from the plan, and from there `replay_group` re-creates the commits one by one on `tip` (the previous
   rebuilt commit; parents are `[tip]` in replay mode, mapped original parents otherwise). Same clean-working-directory,
   merge and conflict rules as Drop. The UI computes `problem` (an action that no longer fits after a move) to block Start.
+- **Quick actions** (graph menu *Interactive Rebase*): *Squash/Fixup into Parent* (`rebase.rs` `get_squash_info`, `squash_into_parent_cmd`) build a one-step plan on the
+  engine above: base = the parent's parent, steps = the commit as `squash` or `fixup` (`RebaseAction::Fixup` melds like squash but pushes no message). The parent
+  must have exactly one parent (so not the root, not a merge) and the commit exactly one. One undo step (`Kind::Switch`), like the rebase screen. *Reword* is the
+  rename panel, *Drop* the drop above; the screen's action dropdown does not offer fixup (only the quick action does).
+- **Edit** (`history/edit.rs`, behaviour in `docs/features/interactive-rebase.md`) is the one rewrite that leaves a rebase **in progress on purpose**, so it uses the
+  system git (`rebase -i <parent>`), not the in-memory engine. We write the todo ourselves (`pick` for every commit of the plan, `edit` for the target; merges after
+  it are refused because a plain rebase flattens them) and hand it over as `-c sequence.editor=cp '<file>'`: git runs the editor through its shell, so this works on
+  Windows and macOS without a script and ignores the user's editor and `rebase.*` settings. `get_rebase_state` (state from `repo.state()`, conflicts from the index,
+  step/total from `rebase-merge/msgnum`/`end`) feeds the banner in `Changes` and `RepoView.rebaseStopped` (graph rewrite items wait while it is set);
+  `rebase_continue_cmd` runs `git -c core.editor=true rebase --continue` (no editor ever waits), `rebase_abort_cmd` `rebase --abort`. Neither is in the undo
+  journal (snapshots can't capture a stopped rebase); conflicts after Continue are resolved outside the app (the conflict view is merge-only, see below).
 - **Rename commit** (`history/rename.rs`; behaviour: `docs/features/commit-graph.md`) only for commits on the current branch. Rebuilds the commit and every later commit with
   identical trees/authors/dates, then moves the branch; other branches keep the old history. Warns about rewritten descendants and pushed commits.
 - **Drop commit** (`history/drop.rs` `drop_plan`/`drop_commit`; behaviour: `docs/features/history-operations.md`) works for any commit on the checked-out branch's own first-parent

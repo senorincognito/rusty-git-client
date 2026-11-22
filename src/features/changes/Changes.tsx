@@ -12,6 +12,7 @@ import {
 } from "@/api/changes";
 import { abortMerge, getMergeState, type MergeState } from "@/api/conflicts";
 import { confirmDialog } from "@/api/dialog";
+import { getRebaseState, rebaseAbort, rebaseContinue, type RebaseState } from "@/api/history";
 import { stashPaths } from "@/api/stash";
 import ContextMenu, { type MenuItem } from "@/components/ContextMenu";
 import FileBadge from "@/components/FileBadge";
@@ -140,6 +141,8 @@ export default function Changes({
   const [head, setHead] = useState<HeadCommit | null>(null);
   // A merge that stopped on conflicts (or is waiting for its commit).
   const [merge, setMerge] = useState<MergeState | null>(null);
+  // A rebase that stopped (to edit a commit, or on conflicts).
+  const [rebase, setRebase] = useState<RebaseState | null>(null);
   // Right-click menu on a file row (which list it was opened in decides what it offers).
   const [menu, setMenu] = useState<{ x: number; y: number; path: string; kind: ChangeKind; staged: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -149,10 +152,11 @@ export default function Changes({
   const refresh = useCallback(async () => {
     const isCurrent = start();
     try {
-      const [c, m] = await Promise.all([getStatus(path), getMergeState(path)]);
+      const [c, m, r] = await Promise.all([getStatus(path), getMergeState(path), getRebaseState(path)]);
       if (!isCurrent()) return;
       setChanges(c);
       setMerge(m);
+      setRebase(r);
       setError(null);
     } catch (e) {
       if (isCurrent()) setError(String(e));
@@ -285,6 +289,20 @@ export default function Changes({
     });
   };
 
+  const continueRebase = () =>
+    run(async () => {
+      await rebaseContinue(path);
+      onCommitted(); // the branch moved: reload the graph and close views of files that are gone
+    });
+
+  const abortRebase = async () => {
+    if (!(await confirmDialog(t.rebaseState.abortConfirm, t.rebaseState.abort, true, t.rebaseState.abortOk))) return;
+    await run(async () => {
+      await rebaseAbort(path);
+      onCommitted();
+    });
+  };
+
   const discardAll = async () => {
     const files = unstaged.filter((f) => f.kind !== "conflicted");
     const skipped = unstaged.length - files.length;
@@ -375,6 +393,30 @@ export default function Changes({
           <button className="ghost" disabled={busy} onClick={abort} title={t.conflicts.abortHint}>
             {t.conflicts.abort}
           </button>
+        </div>
+      )}
+      {rebase && (
+        <div className={"merge-banner" + (rebase.conflicts > 0 ? " conflicts" : "")} role="status">
+          <div>
+            <strong>{t.rebaseState.title}</strong>
+            <span>
+              {t.rebaseState.step(rebase.step, rebase.total)}
+              {rebase.conflicts > 0 ? t.rebaseState.conflictsLeft(rebase.conflicts) : t.rebaseState.editing}
+            </span>
+          </div>
+          <div className="banner-actions">
+            <button className="ghost" disabled={busy} onClick={abortRebase} title={t.rebaseState.abortHint}>
+              {t.rebaseState.abort}
+            </button>
+            <button
+              className="secondary small"
+              disabled={busy || rebase.conflicts > 0}
+              onClick={continueRebase}
+              title={t.rebaseState.continueHint}
+            >
+              {t.rebaseState.continue}
+            </button>
+          </div>
         </div>
       )}
       <FileList

@@ -61,6 +61,22 @@
   font-size: 10px;
 }
 
+// The key combination of an item, pushed to the right edge.
+.ctxshortcut {
+  margin-left: auto;
+  padding-left: 24px;
+  color: $muted;
+  font-size: 12px;
+}
+
+// A caption between entries (e.g. "Quick Actions").
+.ctxheading {
+  padding: 6px 10px;
+  color: $muted;
+  font-size: 12px;
+  cursor: default;
+}
+
 // Check-mark gutter for toggle and radio items.
 .ctxcheck {
   flex: none;

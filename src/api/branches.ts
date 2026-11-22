@@ -13,9 +13,9 @@ export interface BranchInfo {
 export const getLocalBranches = (path: string) =>
   invoke<BranchInfo[]>("get_local_branches", { path });
 
-/** Creates a branch at the current commit and checks it out. */
-export const createBranch = (path: string, name: string) =>
-  invoke<void>("create_branch", { path, name });
+/** Creates a branch at the current commit (or at commit `at`, a hex id) and checks it out. */
+export const createBranch = (path: string, name: string, at?: string) =>
+  invoke<void>("create_branch", { path, name, at });
 
 /** Switches to an existing local branch; rejects if local changes would be overwritten. */
 export const checkoutLocalBranch = (path: string, name: string) =>

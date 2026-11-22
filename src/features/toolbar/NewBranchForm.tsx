@@ -8,11 +8,14 @@ import { t } from "@/i18n";
  */
 export default function NewBranchForm({
   path,
+  at,
   className,
   onCreated,
   onCancel,
 }: {
   path: string;
+  /** Create the branch at this commit (hex id) instead of the current one. */
+  at?: string;
   className: string;
   onCreated: () => void;
   onCancel: () => void;
@@ -28,7 +31,7 @@ export default function NewBranchForm({
   const submit = async () => {
     setBusy(true);
     try {
-      await createBranch(path, name);
+      await createBranch(path, name, at);
       onCreated();
     } catch (e) {
       setError(String(e));
@@ -59,7 +62,7 @@ export default function NewBranchForm({
         autoComplete="off"
       />
       {error && <p className="error">{error}</p>}
-      <p className="muted hint">{t.newBranch.hint}</p>
+      <p className="muted hint">{at ? t.newBranch.hintAt : t.newBranch.hint}</p>
       <button className="primary" type="submit" disabled={busy || name.trim() === ""}>
         {t.newBranch.submit}
       </button>

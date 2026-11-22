@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use git2::{BranchType, Commit, Oid, Repository, Sort};
 
 pub mod drop;
+pub mod edit;
 pub mod rebase;
 pub mod rename;
 #[cfg(test)]
