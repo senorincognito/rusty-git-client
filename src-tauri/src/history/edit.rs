@@ -57,6 +57,9 @@ fn edit_commit(path: &str, id: &str) -> Result<(), String> {
         return Err("The working directory has uncommitted changes. Commit or stash them first.".into());
     }
     let oid = git2::Oid::from_str(id).map_err(|_| format!("\"{id}\" is not a commit id"))?;
+    if id.len() < 40 {
+        return Err("Pick the commit from the graph: an abbreviated id can't be edited".into());
+    }
     let commit = repo.find_commit(oid).map_err(err)?;
     if commit.parent_count() != 1 {
         return Err(if commit.parent_count() == 0 {
@@ -70,8 +73,14 @@ fn edit_commit(path: &str, id: &str) -> Result<(), String> {
     if let Some(merge) = plan.commits.iter().find(|c| c.is_merge) {
         return Err(format!("{} is a merge commit after it; a rebase would flatten it", merge.short_id));
     }
-    let todo: String =
-        plan.commits.iter().rev().map(|c| format!("{} {}\n", if c.id == id { "edit" } else { "pick" }, c.id)).collect();
+    // Match on the canonical id: `id` may be an abbreviation that Oid::from_str happily resolved above.
+    let oid_at = oid.to_string();
+    let todo: String = plan
+        .commits
+        .iter()
+        .rev()
+        .map(|c| format!("{} {}\n", if c.id == oid_at { "edit" } else { "pick" }, c.id))
+        .collect();
     let file = std::env::temp_dir().join(format!(
         "gc-rebase-todo-{}-{}",
         std::process::id(),
@@ -154,7 +163,8 @@ mod tests {
         git(&dir, &["config", "user.email", "e@example.com"]);
         let id = b.to_string();
 
-        // Aborting puts everything back.
+        // An abbreviated id is refused before it can build an all-pick todo.
+        assert!(edit_commit(path, &id[..7]).unwrap_err().contains("abbreviated"));
         let tip = repo.head().unwrap().target().unwrap();
         edit_commit(path, &id).unwrap();
         assert_eq!(rebase_state(&Repository::open(&dir).unwrap()).unwrap().unwrap().conflicts, 0);
