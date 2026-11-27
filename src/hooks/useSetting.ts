@@ -62,6 +62,7 @@ const EXAMPLE_AGENTS: AgentPreset[] = [
   { name: "Codex", command: "codex" },
   { name: "Aider", command: "aider" },
   { name: "pi", command: "pi" },
+  { name: "agy", command: "agy" },
 ];
 const isAgentPresets = (v: unknown): v is AgentPreset[] =>
   Array.isArray(v) &&
