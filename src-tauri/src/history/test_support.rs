@@ -46,6 +46,8 @@ pub(crate) fn new_repo(name: &str) -> (std::path::PathBuf, Repository) {
     let dir = std::env::temp_dir().join(format!("gc-drop-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let repo = Repository::init(&dir).unwrap();
+    // Keep line endings independent of the host git config (Windows CI defaults to core.autocrlf=true).
+    repo.config().unwrap().set_bool("core.autocrlf", false).unwrap();
     (dir, repo)
 }
 
