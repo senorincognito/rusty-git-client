@@ -71,5 +71,14 @@ const isAgentPresets = (v: unknown): v is AgentPreset[] =>
 /** The agents of the "Start agent" menus, in the order shown; the first is the default. May hold unfinished rows. */
 export const useAgentPresets = () => useSetting("agents.presets", EXAMPLE_AGENTS, isAgentPresets);
 
+const isString = (v: unknown): v is string => typeof v === "string";
+
+/**
+ * The half-typed commit message: shared by the Changes panel and the toolbar's Stash dialog (which offers it as the
+ * starting point), and kept across restarts so a draft is never lost. The amend swap of the message is local to the
+ * panel, so the stored value is always the user's own text.
+ */
+export const useCommitMessageDraft = () => useSetting("changes.messageDraft", "", isString);
+
 /** The presets that are complete enough to run. */
 export const usablePresets = (presets: AgentPreset[]) => presets.filter((p) => p.name.trim() !== "" && p.command.trim() !== "");

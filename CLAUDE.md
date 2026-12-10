@@ -114,7 +114,7 @@ styles/                    global SCSS: tokens, mixins, base, buttons, switch, f
 ### Persisted state
 
 `recent_repos.json` and `repo_folder.json` (the start screen's folder of repositories, a JSON string) in the app data dir; `localStorage` keys `sidebarWidth`, `changesWidth`,
-`autoFetch.enabled` (default true), `autoFetch.seconds` (default 180), `diff.mode` (`full` | `hunks` | `split`; falls back to the old `diff.fullFile` boolean when unset), `sectionHeight.<local|remotes|stashes>` (px), `changesSplit` (fraction), `terminal.autocomplete` (default true; the Settings dialog), `agents.presets` (the agents of "Start agent", `{ name, command }[]`; the Settings dialog), `gitLog.open` (default false), `gitLog.height` (px).
+`autoFetch.enabled` (default true), `autoFetch.seconds` (default 180), `diff.mode` (`full` | `hunks` | `split`; falls back to the old `diff.fullFile` boolean when unset), `sectionHeight.<local|remotes|stashes>` (px), `changesSplit` (fraction), `changes.messageDraft` (the half-typed commit message, shared by the Changes panel and both Stash dialogs), `terminal.autocomplete` (default true; the Settings dialog), `agents.presets` (the agents of "Start agent", `{ name, command }[]`; the Settings dialog), `gitLog.open` (default false), `gitLog.height` (px).
 All of it is keyed by the bundle identifier `net.senorincognito.gitclient` (changed from `com.gitclient.app` in 0.2.x; the old
 app data dir and `localStorage` are not migrated, so saved settings and the recent-repos list reset once). Don't change it casually.
 

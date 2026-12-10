@@ -2,6 +2,7 @@
 
 - **Stash** in the title bar (between the Fetch/Pull/Push buttons and Terminal; disabled when nothing has changed) opens the same dialog as
   **Stash…** below.
+- Both dialogs are pre-filled with the commit message typed in the **Changes** panel (the shared draft, kept across restarts); you can edit it in the dialog.
 - **Stash…** next to the Commit button (disabled when nothing has changed) takes an optional message
   and moves every uncommitted change (staged, unstaged and untracked files; ignored files stay) into a
   new stash, leaving the working directory clean.

@@ -21,6 +21,7 @@ import { followSelection } from "@/hooks/followSelection";
 import { useArrowKeys } from "@/hooks/useArrowKeys";
 import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { usePersistentState } from "@/hooks/usePersistentState";
+import { useCommitMessageDraft } from "@/hooks/useSetting";
 import { t } from "@/i18n";
 import StashDialog from "./StashDialog";
 import "./Changes.scss";
@@ -131,7 +132,8 @@ export default function Changes({
   onCommitted: () => void;
 }) {
   const [changes, setChanges] = useState<FileChange[]>([]);
-  const [message, setMessage] = useState("");
+  // The draft message is shared app-wide (the toolbar's stash dialog offers it): see useCommitMessageDraft.
+  const [message, setMessage] = useCommitMessageDraft();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [amend, setAmend] = useState(false);
@@ -164,7 +166,6 @@ export default function Changes({
   }, [path, start]);
 
   useEffect(() => {
-    setMessage("");
     setAmend(false);
     draft.current = "";
     refresh();
@@ -190,8 +191,8 @@ export default function Changes({
   // A merge that just stopped brings its message for the commit (the draft is kept if there is one).
   const mergeMessage = merge?.message ?? null;
   useEffect(() => {
-    if (mergeMessage) setMessage((m) => (m === "" ? mergeMessage : m));
-  }, [mergeMessage]);
+    if (mergeMessage && message === "") setMessage(mergeMessage);
+  }, [mergeMessage, message, setMessage]);
 
   // The last commit disappeared (e.g. reset in a terminal): there is nothing left to amend.
   useEffect(() => {
@@ -200,7 +201,7 @@ export default function Changes({
 
   const toggleAmend = (on: boolean) => {
     if (on) {
-      draft.current = message;
+      draft.current = message; // remember the user's text; the stored draft keeps it, so amend must not overwrite it
       setMessage(head?.message ?? "");
     } else {
       setMessage(draft.current);
@@ -539,6 +540,7 @@ export default function Changes({
         <StashDialog
           path={path}
           fileCount={changes.length}
+          initialMessage={message}
           onClose={() => setStashOpen(false)}
           onStashed={() => {
             setStashOpen(false);

@@ -8,15 +8,18 @@ import "./StashDialog.scss";
 export default function StashDialog({
   path,
   fileCount,
+  initialMessage,
   onClose,
   onStashed,
 }: {
   path: string;
   fileCount: number;
+  /** The commit message already typed in the Changes panel, as the starting point (may be empty). */
+  initialMessage?: string;
   onClose: () => void;
   onStashed: () => void;
 }) {
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(initialMessage ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 

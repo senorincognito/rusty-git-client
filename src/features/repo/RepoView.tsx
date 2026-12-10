@@ -30,6 +30,7 @@ import { termList } from "@/api/terminal";
 import { unwatchRepo, watchRepo } from "@/api/watch";
 import GitLogPanel from "@/features/gitlog/GitLogPanel";
 import { usePersistentState } from "@/hooks/usePersistentState";
+import { useCommitMessageDraft } from "@/hooks/useSetting";
 import { useWorkingChangeCount } from "@/hooks/useWorkingChangeCount";
 import BusyBar from "@/components/BusyBar";
 import ResizablePanel from "@/components/ResizablePanel";
@@ -100,6 +101,8 @@ export default function RepoView({
   }, [repo.path]);
   // The Stash button in the title bar opens the same dialog as the one under the staging lists.
   const [stashOpen, setStashOpen] = useState(false);
+  // The draft message, shared with the Changes panel, so the toolbar's dialog can offer it as the starting point.
+  const [draftMessage] = useCommitMessageDraft();
   // Why the last fetch failed (shown as a warning beside "origin"), null while fetching works.
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; shortId: string } | null>(null);
@@ -863,6 +866,7 @@ export default function RepoView({
         <StashDialog
           path={path}
           fileCount={changeCount}
+          initialMessage={draftMessage}
           onClose={() => setStashOpen(false)}
           onStashed={() => {
             setStashOpen(false);
